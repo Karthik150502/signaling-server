@@ -1,7 +1,8 @@
 import http from "http";
 import { WebSocketServer } from "ws";
-import { randomUUID } from "crypto";
 import { ClientHandler } from "./lib/clientHandler";
+import { verifySupabaseJWT } from "./utils/auth";
+import type { UserProfile } from "./types/auth";
 
 const server = http.createServer((req, res) => {
     // Add CORS headers
@@ -33,21 +34,43 @@ console.log("WebRTC Signaling Server starting...")
 wss.on("connection", (ws, req) => {
 
     console.log("New client connected")
-    const fullUrl = req.url;
 
-    console.log({ fullUrl })
+    const searchParams = req.url ? new URLSearchParams(req.url.split("?")[1]) : null;
+    const token = searchParams?.get("token");
+    let user: UserProfile | null = null;
+    try {
+        if (!token) {
+            throw new Error("token undefined.")
+        }
+        const decoded = verifySupabaseJWT(token);
+        if (!decoded) {
+            throw new Error("token unable verify")
+        }
+        user = {
+            name: decoded.user_metadata?.full_name,
+            email: decoded.user_metadata?.email,
+            emailVerified: decoded.user_metadata?.email_verified,
+            id: decoded.sub?.toString(),
+            avatar_url: decoded.user_metadata?.avatar_url
+        }
+        if (!user) {
+            throw new Error("user not defined")
+        }
+    } catch (e) {
+        console.log({ e })
+        ws.send(JSON.stringify({ type: "error-restart-server", cause: "unauthorized" }));
+        ws.close();
+        return;
+    }
 
-    // Generate unique client ID
-    const clientId = randomUUID();
-    ClientHandler.addClient(clientId, ws);
+    const clientId = user.id
 
-    // Send client their ID
-    ws.send(
-        JSON.stringify({
-            type: "client-id",
-            clientId: clientId,
-        }),
-    )
+    if (!clientId) {
+        console.warn("Client connected without a clientId");
+        ws.send(JSON.stringify({ type: "error-restart-server", cause: "Missing clientId" }));
+        ws.close();
+        return;
+    }
 
     ws.on("message", (message) => {
         try {
@@ -56,7 +79,7 @@ wss.on("connection", (ws, req) => {
 
             switch (data.type) {
                 case "join-room":
-                    ClientHandler.handleJoinRoom(clientId, data.roomId, data.videoEnabled, data.audioEnabled)
+                    ClientHandler.handleJoinRoom(clientId, data.roomId, data.videoEnabled, data.audioEnabled, ws)
                     break
 
                 case "offer":

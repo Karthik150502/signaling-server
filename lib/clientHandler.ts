@@ -2,23 +2,17 @@ import WebSocket from "ws";
 
 export class ClientHandler {
 
-    private static clients: Map<string, WebSocket> = new Map<string, WebSocket>();
-    private static rooms: Map<string, Set<string>> = new Map<string, Set<string>>();
+    private static rooms: Map<string, Map<string, WebSocket>> = new Map<string, Map<string, WebSocket>>();
 
-    public static addClient(clientId: string, ws: WebSocket) {
-        if (this.clients.has(clientId)) {
-            return
-        }
-        this.clients.set(clientId, ws);
-    }
-
-    public static handleJoinRoom(clientId: string, roomId: string, videoEnabled: boolean, audioEnabled: boolean) {
-        console.log(`Client ${clientId} joining room ${roomId}`)
+    public static handleJoinRoom(clientId: string, roomId: string, videoEnabled: boolean, audioEnabled: boolean, ws: WebSocket) {
+        console.log(`Client ${clientId} joining room ${roomId}`);
 
         // Remove client from any existing room
         for (const [room, roomClients] of this.rooms.entries()) {
+            // Removing client from room.
             if (roomClients.has(clientId)) {
                 roomClients.delete(clientId)
+                // If client's previous room becomes empty, delete it from record.
                 if (roomClients.size === 0) {
                     this.rooms.delete(room)
                 }
@@ -27,14 +21,12 @@ export class ClientHandler {
 
         // Add client to new room
         if (!this.rooms.has(roomId)) {
-            this.rooms.set(roomId, new Set())
+            this.rooms.set(roomId, new Map())
         }
 
         const roomClients = this.rooms.get(roomId)!
-        const existingClients = Array.from(roomClients)
-        roomClients.add(clientId)
-
-        const ws = this.clients.get(clientId)
+        const existingClients = Array.from(roomClients.keys())
+        roomClients.set(clientId, ws)
         if (ws) {
             if (existingClients.length > 0) {
                 ws.send(
@@ -44,8 +36,8 @@ export class ClientHandler {
                     }),
                 )
 
-                for (const existingClientId of existingClients) {
-                    const existingWs = this.clients.get(existingClientId)
+                for (const remainingParticipant of existingClients) {
+                    const existingWs = roomClients.get(remainingParticipant);
                     if (existingWs && existingWs.readyState === WebSocket.OPEN) {
                         existingWs.send(
                             JSON.stringify({
@@ -74,8 +66,8 @@ export class ClientHandler {
     public static handleOffer(clientId: string, data: any) {
 
         console.log(`Relaying offer from ${clientId} to ${data.targetId}`);
-
-        const targetWs = this.clients.get(data.targetId)
+        const roomClients = this.rooms.get(data.roomId);
+        const targetWs = roomClients?.get(data.targetId)
         if (targetWs && targetWs.readyState === WebSocket.OPEN) {
             targetWs.send(
                 JSON.stringify({
@@ -90,8 +82,8 @@ export class ClientHandler {
 
     public static handleAnswer(clientId: string, data: any) {
         console.log(`Relaying answer from ${clientId} to ${data.targetId}`)
-
-        const targetWs = this.clients.get(data.targetId)
+        const roomClients = this.rooms.get(data.roomId);
+        const targetWs = roomClients?.get(data.targetId);
         if (targetWs && targetWs.readyState === WebSocket.OPEN) {
             targetWs.send(
                 JSON.stringify({
@@ -106,8 +98,8 @@ export class ClientHandler {
 
     public static handleIceCandidate(clientId: string, data: any) {
         console.log(`Relaying ICE candidate from ${clientId} to ${data.targetId}`)
-
-        const targetWs = this.clients.get(data.targetId)
+        const roomClients = this.rooms.get(data.roomId);
+        const targetWs = roomClients?.get(data.targetId)
         if (targetWs && targetWs.readyState === WebSocket.OPEN) {
             targetWs.send(
                 JSON.stringify({
@@ -122,9 +114,8 @@ export class ClientHandler {
 
     public static toggleAudio(clientId: string, roomId: string, value: boolean) {
         console.log(`Toggling audio track from ${clientId} to ${roomId}`)
-        for (const [roomId, roomClients] of this.rooms.entries()) {
-            for (const remainingClientId of roomClients) {
-                const ws = this.clients.get(remainingClientId)
+        for (const [_, roomClients] of this.rooms.entries()) {
+            for (const [remainingClientId, ws] of roomClients.entries()) {
                 if (ws && ws.readyState === WebSocket.OPEN && remainingClientId !== clientId) {
                     ws.send(
                         JSON.stringify({
@@ -140,9 +131,8 @@ export class ClientHandler {
 
     public static toggleVideo(clientId: string, roomId: string, value: boolean) {
         console.log(`Toggling video track from ${clientId} to ${roomId}`)
-        for (const [roomId, roomClients] of this.rooms.entries()) {
-            for (const remainingClientId of roomClients) {
-                const ws = this.clients.get(remainingClientId)
+        for (const [_, roomClients] of this.rooms.entries()) {
+            for (const [remainingClientId, ws] of roomClients.entries()) {
                 if (ws && ws.readyState === WebSocket.OPEN && remainingClientId !== clientId) {
                     ws.send(
                         JSON.stringify({
@@ -161,15 +151,13 @@ export class ClientHandler {
         for (const [roomId, roomClients] of this.rooms.entries()) {
             if (roomClients.has(clientId)) {
                 roomClients.delete(clientId)
-
-                for (const remainingClientId of roomClients) {
-                    const ws = this.clients.get(remainingClientId)
+                for (const [_, ws] of roomClients.entries()) {
                     if (ws && ws.readyState === WebSocket.OPEN) {
                         ws.send(
                             JSON.stringify({
                                 type: "participant-left",
                                 participantId: clientId,
-                                remainingParticipants: Array.from(roomClients),
+                                remainingParticipants: Array.from(roomClients.keys()),
                             }),
                         )
                     }
@@ -181,8 +169,5 @@ export class ClientHandler {
                 }
             }
         }
-
-        // Remove client from clients map
-        this.clients.delete(clientId)
     }
 }

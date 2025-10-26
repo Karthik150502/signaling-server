@@ -1,16 +1,23 @@
 {
+  "scripts": {
+    "dev": "bun run index.ts",
+    "Start": "bun run index.ts",
+    "build": ""
+  },
   "name": "signaling-server",
   "module": "index.ts",
   "type": "module",
   "private": true,
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/ws": "^8.18.1"
   },
   "peerDependencies": {
     "typescript": "^5"
   },
   "dependencies": {
+    "jsonwebtoken": "^9.0.2",
     "ws": "^8.18.3"
   }
 }
